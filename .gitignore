@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local configuration, including nested and mode-specific files
+.env
+.env.*
+!/.env.example

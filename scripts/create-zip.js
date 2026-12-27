@@ -42,7 +42,7 @@ archive.pipe(output);
 
 // Add files and directories to the archive
 archive.glob('**/*', {
-  ignore: ['node_modules/**', 'dist/**', '.git/**', '*.zip'],
+  ignore: ['node_modules/**', 'dist/**', '.git/**', '*.zip', '**/.env', '**/.env.*'],
 });
 
 // Finalize the archive

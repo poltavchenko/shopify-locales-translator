@@ -21,11 +21,10 @@ async function retryWithBackoff<T>(fn: () => Promise<T>, retries = 3, backoffMs 
 
 export async function translateLocaleData(sourceData: LocaleData, targetLang: SupportedLanguage): Promise<LocaleData> {
   try {
-    // Get the API key from environment
-    const apiKey = import.meta.env.VITE_DEEPL_API_KEY || '';
-
-    if (!apiKey) {
-      console.warn('DeepL API key is not set in environment variables');
+    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+    const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+    if (!supabaseUrl || !anonKey) {
+      throw new Error('Public Supabase configuration is missing');
     }
 
     return await retryWithBackoff(
@@ -37,12 +36,11 @@ export async function translateLocaleData(sourceData: LocaleData, targetLang: Su
         const timeoutId = setTimeout(() => controller.abort(), 30000); // 30s timeout
 
         try {
-          const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/translate`, {
+          const response = await fetch(`${supabaseUrl}/functions/v1/translate`, {
             method: 'POST',
             headers: {
-              Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+              Authorization: `Bearer ${anonKey}`,
               'Content-Type': 'application/json',
-              'X-DeepL-API-Key': apiKey,
             },
             body: JSON.stringify({
               sourceData,

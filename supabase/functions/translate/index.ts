@@ -1,4 +1,3 @@
-import { Deno } from 'deno.ns';
 import { Translator } from 'https://esm.sh/deepl-node@1.12.0';
 import { corsHeaders } from '../_shared/cors.ts';
 
@@ -8,8 +7,8 @@ interface TranslateRequest {
   sourceData?: Record<string, string>;
 }
 
-// Get API key from environment or header
-const DEEPL_API_KEY = Deno.env.get('DEEPL_API_KEY') || '';
+// Translation credentials are supplied only by the Edge Function secret store.
+const DEEPL_API_KEY = Deno.env.get('DEEPL_API_KEY')?.trim();
 
 // DeepL language codes are uppercase
 const LANGUAGE_MAP: Record<string, string> = {
@@ -38,18 +37,12 @@ async function checkDeeplConnectivity(apiKey: string): Promise<{ ok: boolean; me
       },
     });
 
-    if (response.ok) {
-      const data = await response.json();
-      return {
-        ok: true,
-        message: `DeepL API connected successfully. Character usage: ${data.character_count}/${data.character_limit}`,
-      };
-    } else {
-      const error = await response.text();
-      return { ok: false, message: `DeepL API error: ${response.status} - ${error}` };
-    }
-  } catch (error) {
-    return { ok: false, message: `Connection error: ${error.message}` };
+    return {
+      ok: response.ok,
+      message: response.ok ? 'Connected' : `Provider returned HTTP ${response.status}`,
+    };
+  } catch {
+    return { ok: false, message: 'Translation provider is unavailable' };
   }
 }
 
@@ -70,9 +63,8 @@ async function translateText(text: string, targetLang: string, translator: Trans
     ]);
 
     return Array.isArray(result) ? result[0].text : result.text;
-  } catch (error) {
-    console.error(`DeepL translation error for ${targetLang}:`, error);
-    throw new Error(`Translation failed for ${targetLang}: ${error.message || 'Unknown error'}`);
+  } catch {
+    throw new Error('Translation failed');
   }
 }
 
@@ -123,7 +115,7 @@ async function translateLocaleData(
           break;
         } catch (error) {
           attempts++;
-          console.error(`Translation attempt ${attempts} failed: ${error.message}`);
+          console.error(`Translation attempt ${attempts} failed`);
 
           if (attempts >= MAX_ATTEMPTS) {
             throw error;
@@ -156,24 +148,15 @@ Deno.serve(async (req) => {
   }
 
   try {
-    // Get API key from environment or header
-    const apiKey = DEEPL_API_KEY || req.headers.get('X-DeepL-API-Key') || '';
-
-    if (!apiKey) {
-      return new Response(
-        JSON.stringify({
-          error:
-            'DeepL API key is not configured. Either set with supabase secrets or provide in X-DeepL-API-Key header',
-        }),
-        {
-          status: 500,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        }
-      );
+    if (!DEEPL_API_KEY) {
+      return new Response(JSON.stringify({ error: 'Translation service is not configured' }), {
+        status: 503,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
 
     // Check DeepL connectivity
-    const connectivity = await checkDeeplConnectivity(apiKey);
+    const connectivity = await checkDeeplConnectivity(DEEPL_API_KEY);
     if (!connectivity.ok) {
       return new Response(
         JSON.stringify({
@@ -185,7 +168,6 @@ Deno.serve(async (req) => {
         }
       );
     }
-    console.log(connectivity.message);
 
     // Parse request body
     let requestData;
@@ -221,25 +203,22 @@ Deno.serve(async (req) => {
     let translatedData;
     try {
       // Create translator instance with the API key
-      const translator = new Translator(apiKey);
+      const translator = new Translator(DEEPL_API_KEY);
       console.log(`Starting translation to ${targetLang} with ${Object.keys(sourceData).length} strings`);
       translatedData = await translateLocaleData(sourceData, targetLang, translator);
-    } catch (error) {
-      console.error(`Translation failed with library: ${error.message}`);
+    } catch {
       // If regular translation fails, attempt direct API call
       // This is a fallback mechanism
       console.log('Attempting direct API call as fallback...');
-      translatedData = await directDeeplTranslation(sourceData, targetLang, apiKey);
+      translatedData = await directDeeplTranslation(sourceData, targetLang, DEEPL_API_KEY);
     }
 
     // Return translated data
     return new Response(JSON.stringify(translatedData), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
-  } catch (error) {
-    console.error('Error in translate function:', error);
-
-    return new Response(JSON.stringify({ error: `Translation error: ${error.message}` }), {
+  } catch {
+    return new Response(JSON.stringify({ error: 'Translation failed' }), {
       status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
@@ -288,10 +267,7 @@ async function directDeeplTranslation(
       });
 
       if (!response.ok) {
-        const errorText = await response.text();
-        console.error(`DeepL API error response: ${response.status} ${response.statusText}`);
-        console.error(`Response body: ${errorText}`);
-        throw new Error(`DeepL API error (${response.status}): ${errorText}`);
+        throw new Error(`DeepL API error (${response.status})`);
       }
 
       const data = await response.json();
@@ -306,8 +282,8 @@ async function directDeeplTranslation(
 
       // Throttle requests
       await wait(200);
-    } catch (error) {
-      console.error(`Error translating key ${key}: ${error.message}`);
+    } catch {
+      console.error('Translation failed for an entry');
       // Keep original text if translation fails
       translatedData[key] = value;
     }
