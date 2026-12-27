@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
+import { TranslationAccess } from './components/TranslationAccess';
 import { FileUploader } from './components/FileUploader';
 import { TranslationPreview } from './components/TranslationPreview';
 import { Globe2, Download } from 'lucide-react';
@@ -22,6 +23,15 @@ function stripJsonComments(str: string): string {
 }
 
 function App() {
+  const [sessionToken, setSessionToken] = useState('');
+  function forgetSession() {
+    setSessionToken('');
+    setTranslations({} as Record<SupportedLanguage, LocaleData>);
+    setLanguageErrors({});
+    setError(null);
+    setProgress({ total: 0, completed: 0 });
+  }
+
   const [translations, setTranslations] = useState<Record<SupportedLanguage, LocaleData>>(
     {} as Record<SupportedLanguage, LocaleData>
   );
@@ -31,10 +41,12 @@ function App() {
   const [progress, setProgress] = useState<{ total: number; completed: number }>({ total: 0, completed: 0 });
 
   const handleFileLoad = async (content: string) => {
+    if (!sessionToken || isLoading) return;
     try {
       setIsLoading(true);
       setError(null);
       setLanguageErrors({});
+      setTranslations({} as Record<SupportedLanguage, LocaleData>);
 
       // Strip comments and parse JSON
       const cleanContent = stripJsonComments(content);
@@ -55,22 +67,23 @@ function App() {
       // Store language-specific errors
       const errors: Record<string, string> = {};
 
-      // Translate to all supported languages, but continue even if one fails
+      // Stop after a failed language to avoid more calls after denial or quota exhaustion.
       for (const lang of languages) {
         try {
-          // For Ukrainian, bypass translation as it's not supported by DeepL
+          // Preserve the existing Ukrainian source-copy behavior.
           if (lang === 'uk') {
             initialTranslations[lang as SupportedLanguage] = flattenedSourceData;
           } else {
             initialTranslations[lang as SupportedLanguage] = await translateLocaleData(
               flattenedSourceData,
-              lang as SupportedLanguage
+              lang as SupportedLanguage,
+              sessionToken
             );
           }
         } catch (translationError) {
-          console.error(`Error translating to ${lang}:`, translationError);
-          errors[lang] = `Failed to translate to ${LANGUAGES[lang as SupportedLanguage]}: ${translationError.message}`;
-          // Don't return here - continue with other languages
+          errors[lang] = translationError instanceof Error ? translationError.message : 'Translation unavailable.';
+          // A denied, failed or rate-limited request must not cascade into further paid requests.
+          break;
         } finally {
           setProgress((prev) => ({ ...prev, completed: prev.completed + 1 }));
         }
@@ -79,12 +92,11 @@ function App() {
       // Set any language-specific errors
       if (Object.keys(errors).length > 0) {
         setLanguageErrors(errors);
-        setError(`Translation completed with ${Object.keys(errors).length} language errors. See details below.`);
+        setError('Translation stopped. Any completed languages are available below.');
       }
 
       setTranslations(initialTranslations);
-    } catch (error) {
-      console.error('Error processing file:', error);
+    } catch {
       setError("Error processing the file. Please make sure it's a valid JSON file.");
     } finally {
       setIsLoading(false);
@@ -95,8 +107,7 @@ function App() {
     try {
       const blob = await exportTranslations(translations);
       downloadTranslations(blob);
-    } catch (error) {
-      console.error('Error exporting translations:', error);
+    } catch {
       setError('Failed to export translations');
     }
   };
@@ -114,7 +125,13 @@ function App() {
           </div>
 
           <div className="flex flex-col items-center space-y-8">
-            <FileUploader onFileLoad={handleFileLoad} />
+            {sessionToken ? (
+              <>
+                <button type="button" className="text-sm text-indigo-700 disabled:opacity-50"
+                  onClick={forgetSession} disabled={isLoading}>Clear this session</button>
+                {!isLoading && <FileUploader onFileLoad={handleFileLoad} />}
+              </>
+            ) : <TranslationAccess onSession={setSessionToken} />}
 
             {isLoading && (
               <div className="w-full max-w-md text-center">
@@ -189,7 +206,7 @@ function App() {
           </div>
         </div>
       </div>
-      <Analytics />
+      {sessionToken && <Analytics />}
     </div>
   );
 }

@@ -1,7 +1,8 @@
 {
   "git": {
     "deploymentEnabled": {
-      "sec-001-01-config": false
+      "sec-001-01-config": false,
+      "sec-001-01-access": false
     }
   }
 }
